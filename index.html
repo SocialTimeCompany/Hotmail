@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Intersol Hotmail - Papelera</title>
+    <style>
+        body { background: #00457e; font-family: 'Segoe UI', sans-serif; margin: 0; display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+        .hidden { display: none !important; }
+        
+        #reg-ui { background: white; padding: 30px; width: 350px; border-radius: 8px; text-align: center; box-shadow: 0 10px 25px rgba(0,0,0,0.5); }
+        input, textarea { width: 100%; padding: 10px; margin: 10px 0; border: 1px solid #ccc; box-sizing: border-box; }
+        .btn { width: 100%; padding: 12px; background: #0078d4; color: white; border: none; font-weight: bold; cursor: pointer; }
+
+        #mail-ui { width: 100vw; height: 100vh; background: #f3f2f1; display: flex; flex-direction: column; }
+        .top-bar { background: #0078d4; color: white; padding: 10px 20px; display: flex; justify-content: space-between; align-items: center; }
+        .main-container { display: flex; flex-grow: 1; }
+        
+        .sidebar { width: 220px; background: #faf9f8; border-right: 1px solid #ccc; padding: 15px; }
+        .folder-btn { padding: 10px; cursor: pointer; color: #333; display: flex; align-items: center; gap: 8px; border-radius: 4px; margin-bottom: 5px; }
+        .folder-btn:hover { background: #edebe9; }
+        .folder-btn.active { background: #edebe9; color: #0078d4; font-weight: bold; }
+
+        .inbox-view { flex-grow: 1; background: white; padding: 20px; overflow-y: auto; }
+        .mail-item { padding: 12px; border-bottom: 1px solid #eee; cursor: pointer; display: flex; justify-content: space-between; align-items: center; }
+        .mail-item:hover { background: #f3f2f1; }
+        .btn-delete { color: #d83b01; background: none; border: none; font-size: 18px; cursor: pointer; padding: 5px; }
+        
+        #compose-modal { display: none; position: fixed; bottom: 20px; right: 20px; width: 400px; background: white; border: 1px solid #ccc; box-shadow: 0 5px 20px rgba(0,0,0,0.3); z-index: 100; padding: 15px; border-radius: 8px; }
+    </style>
+</head>
+<body>
+
+    <div id="reg-ui">
+        <h1 style="color:#d83b01; margin:0;">INTERSOL</h1>
+        <h3>Crea tu @intersol.com</h3>
+        <input type="text" id="r-nom" placeholder="Tu Nombre">
+        <input type="text" id="r-usu" placeholder="nombre-de-usuario">
+        <input type="password" id="r-pas" placeholder="Contraseña">
+        <button class="btn" onclick="crearCuenta()">CREAR Y ENTRAR</button>
+    </div>
+
+    <div id="mail-ui" class="hidden">
+        <div class="top-bar">
+            <span style="font-size: 20px; font-weight: bold;">Intersol Outlook</span>
+            <span id="mi-id-display"></span>
+        </div>
+        <div class="main-container">
+            <div class="sidebar">
+                <button class="btn" style="background:#d83b01; margin-bottom: 20px;" onclick="abrirRedactar()">+ Mensaje Nuevo</button>
+                
+                <div class="folder-btn active" id="f-entrada" onclick="cambiarCarpeta('entrada')">📥 Bandeja de entrada</div>
+                <div class="folder-btn" id="f-spam" onclick="cambiarCarpeta('spam')">🚫 Correo no deseado</div>
+                <div class="folder-btn" id="f-enviados" onclick="cambiarCarpeta('enviados')">📤 Enviados</div>
+                <div class="folder-btn" id="f-papelera" onclick="cambiarCarpeta('papelera')">🗑️ Papelera</div>
+                
+                <div style="margin-top:30px; color: #a19f9d; font-size: 12px; cursor: pointer;" onclick="localStorage.clear(); location.reload()">Cerrar Sesión</div>
+            </div>
+            <div class="inbox-view">
+                <h3 id="titulo-carpeta">Bandeja de entrada</h3>
+                <div id="lista-correos">Cargando...</div>
+            </div>
+        </div>
+    </div>
+
+    <div id="compose-modal">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <b style="color: #0078d4;">Nuevo mensaje</b>
+            <button onclick="cerrarRedactar()" style="cursor:pointer; border:none; background:none; font-size: 18px;">&times;</button>
+        </div>
+        <input type="text" id="m-para" placeholder="Para: usuario@intersol.com">
+        <input type="text" id="m-asunto" placeholder="Asunto">
+        <textarea id="m-mensaje" rows="8" placeholder="Escribe el mensaje..."></textarea>
+        <button class="btn" style="background:#0078d4" onclick="enviarCorreo()">Enviar</button>
+    </div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/12.9.0/firebase-app.js";
+    import { getDatabase, ref, set, push, onValue, update, remove } from "https://www.gstatic.com/firebasejs/12.9.0/firebase-database.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyAWMmRpC9chHuBMWbMCRFeEzhQjh1dJ0Uw",
+        databaseURL: "https://intersol-ce061-default-rtdb.firebaseio.com",
+        projectId: "intersol-ce061",
+        appId: "1:582674758781:web:aa6326c6d84b675c504514"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    let usuarioActual = null;
+    let carpetaActual = 'entrada';
+
+    window.crearCuenta = async function() {
+        const nom = document.getElementById('r-nom').value;
+        const usu = document.getElementById('r-usu').value.trim().toLowerCase();
+        const pas = document.getElementById('r-pas').value;
+        if(!nom || !usu || !pas) return alert("Completa los datos");
+
+        const email = usu + "@intersol.com";
+        const path = email.replace(/\./g, '_');
+        usuarioActual = { nombre: nom, email: email };
+
+        try {
+            await set(ref(db, 'intersol/usuarios/' + path), { ...usuarioActual, password: pas });
+            localStorage.setItem('intersol_user', JSON.stringify(usuarioActual));
+            mostrarHotmail();
+        } catch (e) { alert("Error de conexión."); }
+    };
+
+    window.cambiarCarpeta = function(id) {
+        carpetaActual = id;
+        document.querySelectorAll('.folder-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById('f-' + id).classList.add('active');
+        document.getElementById('titulo-carpeta').innerText = document.getElementById('f-' + id).innerText;
+        cargarCorreos();
+    };
+
+    function mostrarHotmail() {
+        usuarioActual = JSON.parse(localStorage.getItem('intersol_user'));
+        if(!usuarioActual) return;
+        document.getElementById('reg-ui').classList.add('hidden');
+        document.getElementById('mail-ui').classList.remove('hidden');
+        document.getElementById('mi-id-display').innerText = usuarioActual.email;
+        cargarCorreos();
+    }
+
+    function cargarCorreos() {
+        onValue(ref(db, 'intersol/correos'), (snap) => {
+            const cont = document.getElementById('lista-correos');
+            cont.innerHTML = "";
+            let hayMensajes = false;
+
+            snap.forEach(c => {
+                const mail = c.val();
+                const mailId = c.key;
+                let mostrar = false;
+
+                if (carpetaActual === 'enviados') {
+                    if (mail.de === usuarioActual.email) mostrar = true;
+                } else {
+                    const cat = mail.carpeta || 'entrada';
+                    if (mail.para === usuarioActual.email && cat === carpetaActual) mostrar = true;
+                }
+
+                if(mostrar) {
+                    hayMensajes = true;
+                    cont.innerHTML += `
+                        <div class="mail-item">
+                            <div>
+                                <b>${carpetaActual === 'enviados' ? mail.para : mail.de}</b><br>
+                                <span>${mail.asunto}</span>
+                            </div>
+                            <button class="btn-delete" onclick="eliminarMensaje('${mailId}')" title="Eliminar">🗑️</button>
+                        </div>`;
+                }
+            });
+            if(!hayMensajes) cont.innerHTML = `<p style="text-align:center; color:#666">Carpeta vacía.</p>`;
+        });
+    }
+
+    window.eliminarMensaje = async function(id) {
+        if (carpetaActual === 'papelera') {
+            if(confirm("¿Eliminar permanentemente?")) await remove(ref(db, 'intersol/correos/' + id));
+        } else {
+            await update(ref(db, 'intersol/correos/' + id), { carpeta: 'papelera' });
+            alert("Movido a la papelera.");
+        }
+    };
+
+    window.enviarCorreo = async function() {
+        const para = document.getElementById('m-para').value.trim().toLowerCase();
+        const asunto = document.getElementById('m-asunto').value;
+        const mensaje = document.getElementById('m-mensaje').value;
+        if(!para || !asunto || !mensaje) return alert("Llena los campos.");
+
+        let cat = 'entrada';
+        if (["ganaste", "premio", "gratis"].some(p => asunto.toLowerCase().includes(p))) cat = 'spam';
+
+        await push(ref(db, 'intersol/correos'), {
+            de: usuarioActual.email, para: para, asunto: asunto, mensaje: mensaje,
+            fecha: Date.now(), carpeta: cat
+        });
+        alert("Enviado.");
+        cerrarRedactar();
+    };
+
+    window.abrirRedactar = () => document.getElementById('compose-modal').style.display = 'block';
+    window.cerrarRedactar = () => document.getElementById('compose-modal').style.display = 'none';
+
+    if(localStorage.getItem('intersol_user')) mostrarHotmail();
+</script>
+</body>
+</html>
